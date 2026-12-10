@@ -92,7 +92,7 @@ footer { color: var(--ink-2); font-size: 12px; margin-top: 18px; }
     </div>
     <div class="card">
       <h2>Cost of one registration</h2>
-      <div class="sub">TAO burned to register a miner now (read from the chain)</div>
+      <div class="sub">TAO burned to register a miner, read from the chain every 30 seconds. Add ?limit=0.05 to the address to set your limit.</div>
       <div class="chart" id="chart-cost"></div>
     </div>
   </section>
@@ -126,6 +126,12 @@ footer { color: var(--ink-2); font-size: 12px; margin-top: 18px; }
 "use strict";
 const OWNER = location.hostname.endsWith(".github.io") ? location.hostname.split(".")[0] : "aiZKP";
 const DATA_URL = "https://raw.githubusercontent.com/" + OWNER + "/tensorader_pipeline/data/status.json";
+/* The registration cost is read straight from the public chain every 30 seconds (one storage value, no account). */
+const RPC_WS = "wss://entrypoint-finney.opentensor.ai:443";
+const BURN_KEY = "0x658faa385070e074c85bf6b568cf055501be1755d08418802946bca51b6863250700";
+const LIMIT = (() => { const v = Number(new URLSearchParams(location.search).get("limit")); return v > 0 ? v : 0.05; })();
+const live = {cost: null, at: 0, points: []};
+let current = null;
 const NS = "http://www.w3.org/2000/svg";
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -174,7 +180,7 @@ function niceAxis(v) {
 }
 
 /* ---- line chart with crosshair and one tooltip for every series ---- */
-function lineChart(host, points, series, fmt) {
+function lineChart(host, points, series, fmt, ref) {
   clear(host);
   const usable = series.filter(s => points.some(p => p[s.key] !== null && p[s.key] !== undefined));
   if (points.length < 2 || !usable.length) { host.appendChild(el("div", {class: "empty"}, "Not enough data yet.")); return; }
@@ -182,6 +188,7 @@ function lineChart(host, points, series, fmt) {
   const t0 = points[0].t, t1 = points[points.length - 1].t;
   let top = 0;
   for (const p of points) for (const s of usable) if (p[s.key] > top) top = p[s.key];
+  if (ref && ref.value > top) top = ref.value;
   const axis = niceAxis(top), max = axis.max;
   const x = t => L + (W - L - R) * (t1 === t0 ? 0.5 : (t - t0) / (t1 - t0));
   const y = v => T + (H - T - B) * (1 - v / max);
@@ -198,6 +205,12 @@ function lineChart(host, points, series, fmt) {
     const t = t0 + (t1 - t0) * k / ticks;
     const label = svg("text", {x: x(t), y: H - 8, "text-anchor": k === 0 ? "start" : k === ticks ? "end" : "middle", "font-size": 11, fill: css("--ink-2")});
     label.textContent = clock(t).slice(0, 11);
+    root.appendChild(label);
+  }
+  if (ref) {
+    root.appendChild(svg("line", {x1: L, x2: W - R, y1: y(ref.value), y2: y(ref.value), stroke: css("--axis"), "stroke-width": 1}));
+    const label = svg("text", {x: W - R, y: y(ref.value) - 4, "text-anchor": "end", "font-size": 11, fill: css("--ink-2")});
+    label.textContent = ref.label;
     root.appendChild(label);
   }
   for (const s of usable) {
@@ -348,7 +361,64 @@ function tile(label, value, note) {
   return card;
 }
 
+function renderCost() {
+  /* live value from the chain when it is fresh (under 2 minutes old), else the value in the 5-minute file */
+  if (!current) return;
+  const reg = current.registration || {};
+  const fresh = live.cost !== null && Date.now() - live.at < 120000;
+  const cost = fresh ? live.cost : (reg.cost_tao === undefined ? null : reg.cost_tao);
+  const card = document.getElementById("cost-tile");
+  if (card) {
+    const ok = cost !== null && cost <= LIMIT;
+    card.querySelector(".value").textContent = tao(cost);
+    const note = card.querySelector(".note") || card.appendChild(el("div", {class: "note"}));
+    clear(note);
+    const line = el("div", {class: "status"});
+    const dot = el("span", {class: "dot"});
+    dot.style.background = css(ok ? "--good" : "--axis");
+    line.appendChild(dot);
+    line.appendChild(el("span", null, cost === null ? "no reading yet" : ok ? "✓ at or below your limit of " + tao(LIMIT) : "above your limit of " + tao(LIMIT)));
+    note.appendChild(line);
+    note.appendChild(el("div", null, (fresh ? "live from the chain, " + Math.max(0, Math.round((Date.now() - live.at) / 1000)) + " s ago" : "from the 5-minute file") +
+      (reg.min_tao != null ? " · floor " + tao(reg.min_tao) : "")));
+  }
+  if (cost !== null) document.title = (cost <= LIMIT ? "● " : "") + cost.toFixed(3) + " TAO · Tensorader subnet 7";
+  const points = (current.history || []).filter(p => p.cost_tao !== null && p.cost_tao !== undefined).map(p => ({t: p.t, cost_tao: p.cost_tao}));
+  const lastT = points.length ? points[points.length - 1].t : 0;
+  for (const p of live.points) if (p.t > lastT) points.push(p);
+  lineChart(document.getElementById("chart-cost"), points, [{key: "cost_tao", name: "Registration cost", color: "--series-1"}], tao,
+    {value: LIMIT, label: "your limit " + LIMIT});
+}
+
+function decodeTao(hex) {
+  /* a little-endian unsigned number of rao (1 TAO = 1e9 rao) */
+  let value = 0n;
+  const h = hex.slice(2);
+  for (let i = h.length - 2; i >= 0; i -= 2) value = (value << 8n) | BigInt(parseInt(h.slice(i, i + 2), 16));
+  return Number(value) / 1e9;
+}
+
+function watchChain() {
+  let ws, timer = null;
+  try { ws = new WebSocket(RPC_WS); } catch (err) { setTimeout(watchChain, 30000); return; }
+  const ask = () => { if (ws.readyState === 1) ws.send(JSON.stringify({jsonrpc: "2.0", id: 1, method: "state_getStorage", params: [BURN_KEY]})); };
+  ws.onopen = () => { ask(); timer = setInterval(ask, 30000); };
+  ws.onmessage = ev => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch (err) { return; }
+    if (msg.id !== 1 || typeof msg.result !== "string" || !/^0x[0-9a-fA-F]{2,32}$/.test(msg.result)) return;
+    live.cost = decodeTao(msg.result);
+    live.at = Date.now();
+    live.points.push({t: live.at, cost_tao: live.cost});
+    if (live.points.length > 2000) live.points.shift();
+    renderCost();
+  };
+  ws.onclose = () => { clearInterval(timer); setTimeout(watchChain, 15000); };
+  ws.onerror = () => { try { ws.close(); } catch (err) { /* already closed */ } };
+}
+
 function render(s) {
+  current = s;
   const sub = s.subnet, reg = s.registration || {}, eco = s.economics || {}, up = s.upstream || {};
   const stale = Date.now() - Date.parse(sub.snapshot_at) > 25 * 60000;
 
@@ -370,7 +440,9 @@ function render(s) {
   const tiles = document.getElementById("tiles"); clear(tiles);
   tiles.appendChild(tile("Score needed to be paid", sub.paid_line > 0 ? score(sub.paid_line) : "–", sub.paid_line > 0 ? "best score " + score(sub.best) : "no paid line yet"));
   tiles.appendChild(tile("Miners with a score", sub.scored + " / " + sub.miners, sub.in_position + " hold a position"));
-  tiles.appendChild(tile("Registration cost now", tao(reg.cost_tao), reg.min_tao != null ? "floor " + tao(reg.min_tao) + (reg.half_life_minutes ? " · halves every " + Math.round(reg.half_life_minutes) + " min" : "") : ""));
+  const costTile = tile("Registration cost now", "–", "");
+  costTile.id = "cost-tile";
+  tiles.appendChild(costTile);
   tiles.appendChild(tile("A place at the paid line earns per day", eco.tao_per_day_at_paid_line != null ? tao(eco.tao_per_day_at_paid_line) : "–",
     eco.days_at_paid_line_to_repay_cost != null ? "repays a registration in " + num(eco.days_at_paid_line_to_repay_cost, 1) + " days" : "about " + tao(eco.tao_per_day_all_miners) + "/day goes to miners"));
   tiles.appendChild(tile("Subnet code", up.changed ? "⚠ Changed" : "✓ Reviewed", (up.head ? "head " + up.head : "") + (up.head_date ? " · " + ago(up.head_date) : "")));
@@ -381,9 +453,7 @@ function render(s) {
     {key: "best", name: "Best score", color: "--series-2"},
     {key: "mine", name: "My miner", color: "--series-3"},
   ], score);
-  lineChart(document.getElementById("chart-cost"), hist.filter(p => p.cost_tao !== null && p.cost_tao !== undefined), [
-    {key: "cost_tao", name: "Registration cost", color: "--series-1"},
-  ], tao);
+  renderCost();
 
   const mine = document.getElementById("mine"); clear(mine);
   if (!s.mine) {
@@ -448,11 +518,13 @@ async function load() {
     render(await reply.json());
   } catch (err) {
     const state = document.getElementById("state"); clear(state);
-    state.appendChild(el("span", null, "⚠ Could not load the data (" + err.message + "). Trying again in a minute."));
+    state.appendChild(el("span", null, "⚠ Could not load the data (" + err.message + "). Trying again in 30 seconds."));
   }
 }
 load();
-setInterval(load, 60000);
+setInterval(load, 30000);
+setInterval(renderCost, 10000);
+watchChain();
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", load);
 </script>
 </body>
