@@ -111,7 +111,7 @@ footer { color: var(--ink-2); font-size: 12px; margin-top: 18px; }
 
   <section class="card">
     <h2>Top miners now</h2>
-    <div class="sub">Scores of the best 30. Only the top 21 are paid, in proportion to score.</div>
+    <div class="sub">Scores of the best 30. The top 21 owners are paid, in proportion to score; of one owner's hotkeys only the best counts.</div>
     <div class="chart" id="chart-bars"></div>
     <div class="scroll" style="margin-top:12px"><table id="table"></table></div>
   </section>
@@ -462,7 +462,8 @@ function render(s) {
     const m = s.mine, grid = el("div", {class: "tiles"});
     grid.style.marginTop = "10px";
     grid.appendChild(tile("Rank", "#" + m.rank, "UID " + m.uid + " · " + m.hotkey));
-    grid.appendChild(tile("Score", score(m.score), m.paid ? "✓ paid, " + num(100 * m.share, 1) + "% of emission" : "✗ not paid, " + score(m.gap_to_paid_line) + " below the line"));
+    grid.appendChild(tile("Score", score(m.score), m.paid ? "✓ paid, " + num(100 * m.share, 1) + "% of emission" :
+      (m.second_hotkey ? "✗ not paid: your other hotkey scores higher, and only the best one of an owner is paid" : "✗ not paid, " + score(m.gap_to_paid_line) + " below the line")));
     grid.appendChild(tile("Return", num(m.pnl_pct, 2) + "%", m.closes + " closes, " + m.wins + " wins"));
     grid.appendChild(tile("Largest drawdown", num(m.max_drawdown_pct, 2) + "%", (m.max_drawdown_pct >= 6 ? "⚠ " : "") + "10% ends the registration"));
     mine.appendChild(grid);
@@ -498,6 +499,7 @@ function render(s) {
     const tr = el("tr", m.mine ? {class: "mine"} : {});
     const hk = el("td", null, m.hotkey);
     if (m.mine) { hk.appendChild(document.createTextNode(" ")); hk.appendChild(el("span", {class: "tag"}, "my miner")); }
+    if (m.second_hotkey) { hk.appendChild(document.createTextNode(" ")); hk.appendChild(el("span", {class: "tag"}, "owner has a better hotkey")); }
     const cells = [el("td", null, m.rank), el("td", null, m.uid), hk, el("td", null, score(m.score)),
       el("td", null, m.paid ? num(100 * m.share, 1) + "%" : "–"),
       el("td", null, m.paid && !sub.mining_stop ? tao(daily * m.share).replace(" TAO", "") : "–"),
