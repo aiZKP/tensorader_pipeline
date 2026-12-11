@@ -99,7 +99,7 @@ footer { color: var(--ink-2); font-size: 12px; margin-top: 18px; }
 
   <section class="cols">
     <div class="card">
-      <h2>My miner</h2>
+      <h2>My miners</h2>
       <div id="mine"></div>
     </div>
     <div class="card">
@@ -456,10 +456,12 @@ function render(s) {
   renderCost();
 
   const mine = document.getElementById("mine"); clear(mine);
-  if (!s.mine) {
+  const mineAll = s.mine_all || (s.mine ? [s.mine] : []);
+  if (!mineAll.length) {
     mine.appendChild(el("div", {class: "empty"}, "No miner is registered yet. When one is, its rank, score and distance to the paid line show here."));
-  } else {
-    const m = s.mine, grid = el("div", {class: "tiles"});
+  }
+  for (const m of mineAll) {
+    const grid = el("div", {class: "tiles"});
     grid.style.marginTop = "10px";
     grid.appendChild(tile("Rank", "#" + m.rank, "UID " + m.uid + " · " + m.hotkey));
     grid.appendChild(tile("Score", score(m.score), m.paid ? "✓ paid, " + num(100 * m.share, 1) + "% of emission" :
