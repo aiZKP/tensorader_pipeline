@@ -600,7 +600,9 @@ function render(s) {
   check(sys.chain_age_s !== null && sys.chain_age_s !== undefined && sys.chain_age_s < 300, "Registration cost reading", sys.chain_age_s == null ? "none" : age(sys.chain_age_s + Math.max(0, fileAge)) + " old");
   if (mineAll.length) check(sys.bots_known ? sys.bots_alive === sys.bots_expected : null, "Bots alive",
     sys.bots_known ? sys.bots_alive + " of " + sys.bots_expected : "no signal yet (bots send one after their next restart)");
-  check(sys.api_remaining == null ? null : sys.api_remaining >= 150, "Subnet API budget for this machine", sys.api_remaining == null ? "unknown" : sys.api_remaining + " of 1000 requests left this hour");
+  /* the allowance is a bucket of about 120 requests that refills at 1000 an hour: "119 of 120" is full */
+  check(sys.api_remaining == null ? null : sys.api_remaining >= 40, "Subnet API allowance for this machine",
+    sys.api_remaining == null ? "unknown" : sys.api_remaining + " of " + (sys.api_bucket || 120) + " free now · refills 1000 an hour");
   check(!up.changed, "Subnet code", up.changed ? "changed: " + up.head : "reviewed (" + (up.head || "?") + ")");
   check(null, "Scoring", (sub.scoring_version || "?") + (sub.scoring_window_days ? ", " + sub.scoring_window_days + "-day window" : ""));
   if (burn !== null && burn !== undefined) check(burn < 0.5, "Emission on the chain", burn < 0.5 ? "paid to miners" : num(100 * burn, 1) + "% still on the burn UID");
@@ -609,7 +611,7 @@ function render(s) {
 
   const alerts = document.getElementById("alerts"); clear(alerts);
   const kinds = {announcement: "Owner", hyperparams: "Chain", upstream: "Code", mining_stop: "Stop", mining_resume: "Start", reset: "Reset",
-                 cost: "Cost", my_miner_paid: "Paid", my_miner_unpaid: "Unpaid", bot_silent: "Bot"};
+                 cost: "Cost", my_miner_paid: "Paid", my_miner_unpaid: "Unpaid", bot_silent: "Bot", api_low: "API"};
   if (!(s.alerts || []).length) alerts.appendChild(el("li", {class: "sub"}, "Nothing new."));
   for (const a of (s.alerts || []).slice(0, 12)) {
     const li = el("li");
