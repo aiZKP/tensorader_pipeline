@@ -10,7 +10,7 @@
   color-scheme: light;
   --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
   --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
-  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --muted-mark: #c2c2c2;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600; --series-5: #ee7fac; --muted-mark: #c2c2c2;
   --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
   --wash: rgba(37,125,224,0.10); --mine-row: rgba(0,184,148,0.10);
 }
@@ -19,7 +19,7 @@
     color-scheme: dark;
     --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
     --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
-    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --muted-mark: #474747;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --series-5: #e24d8b; --muted-mark: #474747;
     --wash: rgba(51,140,237,0.12); --mine-row: rgba(0,168,136,0.16);
   }
 }
@@ -69,6 +69,24 @@ a { color: var(--series-1); }
 details { margin-top: 8px; color: var(--ink-2); font-size: 12px; }
 details table { margin-top: 6px; }
 footer { color: var(--ink-2); font-size: 12px; margin-top: 18px; }
+.miner { border-top: 1px solid var(--grid); padding-top: 12px; margin-top: 12px; }
+.miner:first-of-type { border-top: 0; padding-top: 0; }
+.minerhead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.minerhead .name { font-weight: 650; font-size: 15px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px; font-size: 12px; font-weight: 600; }
+.chip .dot { width: 8px; height: 8px; }
+.miner .tiles { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; margin: 10px 0 0; }
+.miner .tile { padding: 10px 12px; }
+.miner .tile .value { font-size: 19px; }
+.checks { list-style: none; margin: 8px 0 0; padding: 0; }
+.checks li { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--grid); }
+.checks li:last-child { border-bottom: 0; }
+.checks .mark { width: 18px; flex: none; font-weight: 700; }
+.checks .what { flex: 1; }
+.checks .val { color: var(--ink-2); text-align: right; font-variant-numeric: tabular-nums; }
+.range { display: flex; gap: 6px; align-items: center; margin: 0 0 12px; font-size: 12px; color: var(--ink-2); }
+.range button { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 3px 11px; cursor: pointer; }
+.range button[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
 </style>
 </head>
 <body>
@@ -84,10 +102,19 @@ footer { color: var(--ink-2); font-size: 12px; margin-top: 18px; }
 
   <section class="tiles" id="tiles"></section>
 
+  <section class="card" style="margin-bottom:12px">
+    <h2>My miners</h2>
+    <div class="sub">From the subnet's public leaderboard and each bot's own alive-signal. Only the best hotkey of one owner is paid.</div>
+    <div id="mine"></div>
+  </section>
+
+  <div class="range" id="range" role="group" aria-label="Time range of the charts">
+    <span>Charts show the last</span>
+  </div>
   <section class="cols">
     <div class="card">
       <h2>Score needed to be paid</h2>
-      <div class="sub">The 21st best score (the paid line) and the best score, over time</div>
+      <div class="sub">The 21st best score (the paid line), the best score, and my miners</div>
       <div class="chart" id="chart-line"></div>
     </div>
     <div class="card">
@@ -99,12 +126,13 @@ footer { color: var(--ink-2); font-size: 12px; margin-top: 18px; }
 
   <section class="cols">
     <div class="card">
-      <h2>My miners</h2>
-      <div id="mine"></div>
+      <h2>System</h2>
+      <div class="sub">Is everything that feeds this page, and every bot, working?</div>
+      <ul class="checks" id="system"></ul>
     </div>
     <div class="card">
       <h2>News and alerts</h2>
-      <div class="sub">Owner announcements, rule changes in the subnet's code, chain settings, stops and resets</div>
+      <div class="sub">Owner announcements, rule changes in the subnet's code, chain settings, stops, resets, and my miners</div>
       <ul class="alerts" id="alerts"></ul>
     </div>
   </section>
@@ -148,7 +176,28 @@ function svg(tag, attrs) {
 }
 function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
 const num = (v, d) => (v === null || v === undefined || Number.isNaN(v)) ? "–" : Number(v).toFixed(d);
-function score(v) { return (v === null || v === undefined) ? "–" : Number(v).toFixed(4); }
+function score(v) {
+  /* scores are tiny in the first hours after a reset: show enough digits to tell them apart */
+  if (v === null || v === undefined) return "–";
+  v = Number(v);
+  if (v === 0) return "0";
+  return v >= 0.001 ? v.toFixed(4) : v >= 0.00001 ? v.toFixed(6) : v.toExponential(1);
+}
+function age(seconds) {
+  if (seconds === null || seconds === undefined) return "–";
+  if (seconds < 90) return Math.round(seconds) + " s";
+  if (seconds < 5400) return Math.round(seconds / 60) + " min";
+  if (seconds < 172800) return (seconds / 3600).toFixed(1) + " h";
+  return (seconds / 86400).toFixed(1) + " days";
+}
+let rangeHours = 6;
+let titlePrefix = "";
+function inRange(points) {
+  if (!rangeHours || !points.length) return points;
+  const from = points[points.length - 1].t - rangeHours * 3600000;
+  const kept = points.filter(p => p.t >= from);
+  return kept.length >= 2 ? kept : points.slice(-2);
+}
 function tao(v) {
   if (v === null || v === undefined) return "–";
   return (v >= 1 ? v.toFixed(2) : v >= 0.01 ? v.toFixed(3) : v.toFixed(4)) + " TAO";
@@ -382,11 +431,11 @@ function renderCost() {
     note.appendChild(el("div", null, (fresh ? "live from the chain, " + Math.max(0, Math.round((Date.now() - live.at) / 1000)) + " s ago" : "from the 5-minute file") +
       (reg.min_tao != null ? " · floor " + tao(reg.min_tao) : "")));
   }
-  if (cost !== null) document.title = (cost <= LIMIT ? "● " : "") + cost.toFixed(3) + " TAO · Tensorader subnet 7";
+  document.title = titlePrefix + (cost !== null ? cost.toFixed(3) + " TAO · " : "") + "Tensorader subnet 7";
   const points = (current.history || []).filter(p => p.cost_tao !== null && p.cost_tao !== undefined).map(p => ({t: p.t, cost_tao: p.cost_tao}));
   const lastT = points.length ? points[points.length - 1].t : 0;
   for (const p of live.points) if (p.t > lastT) points.push(p);
-  lineChart(document.getElementById("chart-cost"), points, [{key: "cost_tao", name: "Registration cost", color: "--series-1"}], tao,
+  lineChart(document.getElementById("chart-cost"), inRange(points), [{key: "cost_tao", name: "Registration cost", color: "--series-1"}], tao,
     {value: LIMIT, label: "your limit " + LIMIT});
 }
 
@@ -443,36 +492,124 @@ function render(s) {
   const costTile = tile("Registration cost now", "–", "");
   costTile.id = "cost-tile";
   tiles.appendChild(costTile);
-  tiles.appendChild(tile("A place at the paid line earns per day", eco.tao_per_day_at_paid_line != null ? tao(eco.tao_per_day_at_paid_line) : "–",
-    eco.days_at_paid_line_to_repay_cost != null ? "repays a registration in " + num(eco.days_at_paid_line_to_repay_cost, 1) + " days" : "about " + tao(eco.tao_per_day_all_miners) + "/day goes to miners"));
+  const burn = sub.burn_weight;
+  if (burn !== null && burn !== undefined && burn > 0.5) {
+    tiles.appendChild(tile("Emission on the chain now", num(100 * burn, 1) + "% burned", "⚠ the validators' weights still sit on the burn UID; miners share the rest"));
+  } else {
+    tiles.appendChild(tile("A place at the paid line earns per day", eco.tao_per_day_at_paid_line != null ? tao(eco.tao_per_day_at_paid_line) : "–",
+      eco.days_at_paid_line_to_repay_cost != null ? "repays a registration in " + num(eco.days_at_paid_line_to_repay_cost, 1) + " days" : "about " + tao(eco.tao_per_day_all_miners) + "/day goes to miners"));
+  }
   tiles.appendChild(tile("Subnet code", up.changed ? "⚠ Changed" : "✓ Reviewed", (up.head ? "head " + up.head : "") + (up.head_date ? " · " + ago(up.head_date) : "")));
 
-  const hist = s.history || [];
-  lineChart(document.getElementById("chart-line"), hist, [
+  const mineAll = s.mine_all || (s.mine ? [s.mine] : []);
+  const uids = mineAll.map(m => m.uid).sort((a, b) => a - b);
+  const mineColors = ["--series-3", "--series-4", "--series-5"];
+  const hist = (s.history || []).map(p => {
+    const q = {t: p.t, paid_line: p.paid_line, best: p.best};
+    uids.forEach(u => { q["m" + u] = p.m && p.m[u] !== undefined ? p.m[u] : (uids.length === 1 && p.mine !== undefined ? p.mine : null); });
+    return q;
+  });
+  const series = [
     {key: "paid_line", name: "Paid line (21st score)", color: "--series-1"},
     {key: "best", name: "Best score", color: "--series-2"},
-    {key: "mine", name: "My miner", color: "--series-3"},
-  ], score);
+  ].concat(uids.slice(0, 3).map((u, k) => ({key: "m" + u, name: "My UID " + u, color: mineColors[k]})));
+  lineChart(document.getElementById("chart-line"), inRange(hist), series, score);
   renderCost();
 
+  const rangeBox = document.getElementById("range");
+  if (!rangeBox.dataset.ready) {
+    rangeBox.dataset.ready = "1";
+    for (const [hours, label] of [[1, "1 h"], [6, "6 h"], [24, "24 h"], [0, "all"]]) {
+      const b = el("button", {type: "button", "aria-pressed": String(hours === rangeHours)}, label);
+      b.addEventListener("click", () => {
+        rangeHours = hours;
+        for (const other of rangeBox.querySelectorAll("button")) other.setAttribute("aria-pressed", String(other === b));
+        if (current) render(current);
+      });
+      rangeBox.appendChild(b);
+    }
+  }
+
   const mine = document.getElementById("mine"); clear(mine);
-  const mineAll = s.mine_all || (s.mine ? [s.mine] : []);
   if (!mineAll.length) {
     mine.appendChild(el("div", {class: "empty"}, "No miner is registered yet. When one is, its rank, score and distance to the paid line show here."));
   }
+  const chip = (text, color) => {
+    const c = el("span", {class: "chip"});
+    const d = el("span", {class: "dot"}); d.style.background = css(color);
+    c.appendChild(d); c.appendChild(el("span", null, text));
+    return c;
+  };
+  const daily = eco.tao_per_day_all_miners || 9;
   for (const m of mineAll) {
+    const bot = m.bot || null;
+    /* the bot's own reading of our public row is used when it is newer than the 5-minute leaderboard file */
+    const liveRow = bot && bot.alive && bot.row && bot.row.as_of && Date.parse(bot.row.as_of) > Date.parse(sub.snapshot_at) ? bot.row : null;
+    const myScore = liveRow && liveRow.score !== undefined ? liveRow.score : m.score;
+    const line = liveRow && bot.line !== null && bot.line !== undefined ? bot.line : sub.paid_line;
+    const gap = Math.max(0, (m.second_hotkey ? m.score + m.gap_to_paid_line : line) - myScore);
+    const box = el("div", {class: "miner"});
+    const head = el("div", {class: "minerhead"});
+    head.appendChild(el("span", {class: "name"}, "UID " + m.uid));
+    head.appendChild(el("span", {class: "sub"}, m.hotkey));
+    head.appendChild(m.paid ? chip("✓ Paid by score now", "--good") : chip("✗ Not paid now", "--axis"));
+    if (!bot) head.appendChild(chip("? No bot signal yet", "--warning"));
+    else if (bot.alive) head.appendChild(chip("✓ Bot alive, seen " + age(bot.age_s) + " ago", "--good"));
+    else head.appendChild(chip("⚠ Bot silent for " + age(bot.age_s), "--critical"));
+    if (bot && bot.errors) head.appendChild(chip("⚠ " + bot.errors + " failed ticks" + (bot.last_error ? " (" + bot.last_error + ")" : ""), "--serious"));
+    box.appendChild(head);
+
     const grid = el("div", {class: "tiles"});
-    grid.style.marginTop = "10px";
-    grid.appendChild(tile("Rank", "#" + m.rank, "UID " + m.uid + " · " + m.hotkey));
-    grid.appendChild(tile("Score", score(m.score), m.paid ? "✓ paid, " + num(100 * m.share, 1) + "% of emission" :
-      (m.second_hotkey ? "✗ not paid: your other hotkey scores higher, and only the best one of an owner is paid" : "✗ not paid, " + score(m.gap_to_paid_line) + " below the line")));
-    grid.appendChild(tile("Return", num(m.pnl_pct, 2) + "%", m.closes + " closes, " + m.wins + " wins"));
-    grid.appendChild(tile("Largest drawdown", num(m.max_drawdown_pct, 2) + "%", (m.max_drawdown_pct >= 6 ? "⚠ " : "") + "10% ends the registration"));
-    mine.appendChild(grid);
+    grid.appendChild(tile("Rank", "#" + m.rank + " of " + sub.miners, "the top 21 owners are paid"));
+    grid.appendChild(tile("Score" + (liveRow ? " (live)" : ""), score(myScore),
+      m.second_hotkey ? "your other hotkey scores higher; only the best one is paid" :
+      (myScore >= line && line > 0 ? "✓ above the line of " + score(line) : "needs " + score(gap) + " more · line " + score(line))));
+    grid.appendChild(tile("Share of emission (chain)", num(100 * m.weight, 3) + "%",
+      "about " + tao(m.weight * daily) + "/day now · earned so far about " + tao(m.earned_tao)));
+    grid.appendChild(tile("Return", num(liveRow && liveRow.pnl_percent !== undefined ? liveRow.pnl_percent : m.pnl_pct, 3) + "%",
+      m.closes + " closes, " + m.wins + " wins · equity " + num(liveRow && liveRow.equity !== undefined ? liveRow.equity : m.equity, 2)));
+    grid.appendChild(tile("Largest drawdown", num(m.max_drawdown_pct, 2) + "%",
+      (m.max_drawdown_pct >= 6 ? "⚠ over 6%: only small trades now · " : "") + "10% ends the registration"));
+    const kindWord = {flat: "No position", parked: "Small (parked)", real: "Large (real trade)"}[m.position] || "–";
+    grid.appendChild(tile("Position", kindWord, (m.position === "flat" ? "⚠ a flat account loses score fast" : num(100 * m.exposure, 1) + "% of funds") +
+      (m.last_command_at ? " · last order " + ago(m.last_command_at) : "")));
+    const life = m.warmup_left_min > 0 ? "score starts in " + m.warmup_left_min + " min (first hour)" :
+      (m.paid ? "paid miners are not removed" :
+       (m.days_until_removed != null ? "if never paid: removed in about " + num(m.days_until_removed, 1) + " days" : "–"));
+    grid.appendChild(tile("Age", m.age_hours >= 48 ? num(m.age_hours / 24, 1) + " days" : num(m.age_hours, 1) + " h", life));
+    if (bot) grid.appendChild(tile("Bot", (bot.decisions === null ? "–" : bot.decisions) + " decisions",
+      (bot.orders === null ? "–" : bot.orders) + " orders sent · code " + (bot.release || "?") + (bot.window_days ? " · " + bot.window_days + "-day scoring" : "")));
+    box.appendChild(grid);
+    mine.appendChild(box);
   }
 
+  const sys = s.system || {};
+  const list = document.getElementById("system"); clear(list);
+  const check = (ok, what, value) => {
+    const li = el("li");
+    const mark = el("span", {class: "mark"}, ok === null ? "·" : ok ? "✓" : "⚠");
+    mark.style.color = css(ok === null ? "--ink-2" : ok ? "--good" : "--critical");
+    li.appendChild(mark); li.appendChild(el("span", {class: "what"}, what)); li.appendChild(el("span", {class: "val"}, value));
+    list.appendChild(li);
+  };
+  const fileAge = (Date.now() - Date.parse(s.generated_at)) / 1000;
+  const boardAge = (Date.now() - Date.parse(sub.snapshot_at)) / 1000;
+  check(!sub.mining_stop, "Competition", sub.mining_stop ? "stopped" : "running");
+  check(fileAge < 420, "This page's data file", "written " + age(fileAge) + " ago");
+  check(boardAge < 600, "Leaderboard copy", age(boardAge) + " old");
+  check(sys.chain_age_s !== null && sys.chain_age_s !== undefined && sys.chain_age_s < 300, "Registration cost reading", sys.chain_age_s == null ? "none" : age(sys.chain_age_s + Math.max(0, fileAge)) + " old");
+  if (mineAll.length) check(sys.bots_known ? sys.bots_alive === sys.bots_expected : null, "Bots alive",
+    sys.bots_known ? sys.bots_alive + " of " + sys.bots_expected : "no signal yet (bots send one after their next restart)");
+  check(sys.api_remaining == null ? null : sys.api_remaining >= 150, "Subnet API budget for this machine", sys.api_remaining == null ? "unknown" : sys.api_remaining + " of 1000 requests left this hour");
+  check(!up.changed, "Subnet code", up.changed ? "changed: " + up.head : "reviewed (" + (up.head || "?") + ")");
+  check(null, "Scoring", (sub.scoring_version || "?") + (sub.scoring_window_days ? ", " + sub.scoring_window_days + "-day window" : ""));
+  if (burn !== null && burn !== undefined) check(burn < 0.5, "Emission on the chain", burn < 0.5 ? "paid to miners" : num(100 * burn, 1) + "% still on the burn UID");
+  if (sub.registrations_per_day) check(null, "New registrations", sub.registrations_per_day + " in 24 h · an unpaid miner lives about " + num(231 / sub.registrations_per_day, 1) + " days");
+  titlePrefix = mineAll.some(m => m.paid) ? "✓ PAID · " : "";
+
   const alerts = document.getElementById("alerts"); clear(alerts);
-  const kinds = {announcement: "Owner", hyperparams: "Chain", upstream: "Code", mining_stop: "Stop", mining_resume: "Start", reset: "Reset"};
+  const kinds = {announcement: "Owner", hyperparams: "Chain", upstream: "Code", mining_stop: "Stop", mining_resume: "Start", reset: "Reset",
+                 cost: "Cost", my_miner_paid: "Paid", my_miner_unpaid: "Unpaid", bot_silent: "Bot"};
   if (!(s.alerts || []).length) alerts.appendChild(el("li", {class: "sub"}, "Nothing new."));
   for (const a of (s.alerts || []).slice(0, 12)) {
     const li = el("li");
@@ -496,7 +633,6 @@ function render(s) {
   const head = el("tr");
   for (const h of ["Rank", "UID", "Hotkey", "Score", "Share", "Est. TAO/day", "Return", "Max drawdown", "Closes (wins)", "Position", "Age"]) head.appendChild(el("th", null, h));
   table.appendChild(head);
-  const daily = eco.tao_per_day_all_miners || 0;
   for (const m of (s.miners || [])) {
     const tr = el("tr", m.mine ? {class: "mine"} : {});
     const hk = el("td", null, m.hotkey);
