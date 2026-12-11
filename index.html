@@ -427,7 +427,7 @@ function render(s) {
   dot.style.background = css(sub.mining_stop ? "--warning" : "--good");
   state.appendChild(dot);
   state.appendChild(el("span", null, sub.mining_stop ? "■ Mining stopped" : "▶ Competition running"));
-  document.getElementById("asof").textContent = "Leaderboard of " + clock(Date.parse(sub.snapshot_at)) + " (" + ago(sub.snapshot_at) + ") · " + (sub.scoring_version || "");
+  document.getElementById("asof").textContent = "Leaderboard of " + clock(Date.parse(sub.snapshot_at)) + " (" + ago(sub.snapshot_at) + ") · " + (sub.scoring_version || "") + (sub.scoring_window_days ? ", " + sub.scoring_window_days + "-day window" : "");
 
   const banner = document.getElementById("banner"); clear(banner);
   const notes = [];
